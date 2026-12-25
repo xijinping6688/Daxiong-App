@@ -7,6 +7,7 @@
 
 - 作者 TG：[@D6X88](https://t.me/D6X88)
 - 官方频道：[t.me/xijinping5864](https://t.me/xijinping5864)
+- 社区：本项目在 [LINUX DO](https://linux.do) 社区分享，感谢社区佬友们的反馈与支持。
 
 ## 下载
 
