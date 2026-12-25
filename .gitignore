@@ -1,0 +1,11 @@
+.toolchain/
+build/
+dist/
+*.keystore
+*.idsig
+libs/*.aar
+libs/*.jar
+geo/
+ref-*/
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*

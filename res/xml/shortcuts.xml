@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="toggle"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_toggle_short"
+        android:shortcutLongLabel="@string/shortcut_toggle_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.anthony.daxiong"
+            android:targetClass="com.anthony.daxiong.MainActivity">
+            <extra android:name="shortcut" android:value="toggle" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="panel"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_panel_short"
+        android:shortcutLongLabel="@string/shortcut_panel_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.anthony.daxiong"
+            android:targetClass="com.anthony.daxiong.MainActivity">
+            <extra android:name="shortcut" android:value="panel" />
+        </intent>
+    </shortcut>
+</shortcuts>

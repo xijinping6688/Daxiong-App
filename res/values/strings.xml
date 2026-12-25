@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_toggle_short">大雄开关</string>
+    <string name="shortcut_toggle_long">大雄一键开关</string>
+    <string name="shortcut_panel_short">在线面板</string>
+    <string name="shortcut_panel_long">大雄在线面板</string>
+</resources>
