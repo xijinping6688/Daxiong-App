@@ -1472,19 +1472,123 @@ public final class Core {
         return -1;
     }
 
+    /**
+     * 出口 / 公网 IP 查询（多接口轮换，失败自动换下一个，两轮重试）。
+     *
+     * viaProxy=true：经本地 mixed 代理查询，得到的是节点出口 IP（连接时用）。
+     * 此时只用境外接口——国内接口在规则模式下多半被判直连，查到的会是
+     * 本机真实 IP，冒充节点出口比查不到更糟；全失败就返回空，绝不直连兜底。
+     * viaProxy=false：直连查询本机公网 IP（未连接时用），接口表里额外带
+     * 国内可达的接口兜底，境外接口被墙时也能查到。
+     *
+     * 旧版只查 api.ipify.org 一个接口、且未连接时也走 127.0.0.1 代理端口
+     * （端口没监听必然失败），所以经常「没查到」。
+     * 必须在后台线程调用。
+     */
+    private static final String[] EXIT_IP_URLS_PROXY = {
+            "https://api.ipify.org?format=json",
+            "https://www.cloudflare.com/cdn-cgi/trace",
+            "https://api.ip.sb/ip",
+            "https://ipinfo.io/ip",
+            "https://icanhazip.com",
+            "https://checkip.amazonaws.com",
+            "https://api64.ipify.org?format=json",
+    };
+    private static final String[] EXIT_IP_URLS_DIRECT = {
+            "https://www.cloudflare.com/cdn-cgi/trace",
+            "https://api.ip.sb/ip",
+            "https://api.ipify.org?format=json",
+            "https://ipinfo.io/ip",
+            "https://myip.ipip.net",
+            "https://ip.3322.net",
+            "https://icanhazip.com",
+            "https://checkip.amazonaws.com",
+    };
+    private static int exitIpRotate = 0;
+
+    /** 连接时查节点出口（经本地代理）。 */
     public static String queryExitIp() {
+        return queryPublicIp(true);
+    }
+
+    public static String queryPublicIp(boolean viaProxy) {
+        String[] urls = viaProxy ? EXIT_IP_URLS_PROXY : EXIT_IP_URLS_DIRECT;
+        int start;
+        synchronized (Core.class) { start = exitIpRotate++ % urls.length; }
+        Proxy proxy = viaProxy
+                ? new Proxy(Proxy.Type.HTTP,
+                        new InetSocketAddress("127.0.0.1", MIXED_PORT))
+                : Proxy.NO_PROXY;
+        // 第一轮全接口轮换（起点每次错开，分散单接口故障），第二轮重试前几个
+        for (int round = 0; round < 2; round++) {
+            int count = round == 0 ? urls.length : Math.min(4, urls.length);
+            for (int i = 0; i < count; i++) {
+                String url = urls[(start + i + round) % urls.length];
+                String ip = fetchIpFrom(url, proxy, round == 0 ? 3500 : 5000);
+                if (!ip.isEmpty()) {
+                    log((viaProxy ? "出口 IP " : "公网 IP ") + ip
+                            + "（" + hostOf(url) + "）");
+                    return ip;
+                }
+            }
+            if (round == 0) {
+                try { Thread.sleep(600); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return "";
+                }
+            }
+        }
+        log((viaProxy ? "出口 IP" : "公网 IP") + "查询失败：多接口两轮均未查到");
+        return "";
+    }
+
+    private static String fetchIpFrom(String url, Proxy proxy, int timeoutMs) {
+        HttpURLConnection conn = null;
         try {
-            Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", MIXED_PORT));
-            HttpURLConnection conn = (HttpURLConnection) new URL("https://api.ipify.org?format=json")
-                    .openConnection(proxy);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(8000);
-            String body = readStream(conn.getInputStream());
-            conn.disconnect();
-            return new JSONObject(body).optString("ip", "");
+            conn = (HttpURLConnection) new URL(url).openConnection(proxy);
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setInstanceFollowRedirects(true);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("User-Agent", "Daxiong/0.01");
+            conn.setRequestProperty("Accept", "text/plain, application/json");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "";
+            return extractIp(readStream(conn.getInputStream()));
         } catch (Exception e) {
             return "";
+        } finally {
+            if (conn != null) conn.disconnect();
         }
+    }
+
+    private static String hostOf(String url) {
+        try { return new URL(url).getHost(); } catch (Exception e) { return url; }
+    }
+
+    /** 从 JSON / trace 的 ip= 行 / 纯文本 / 中文页里提取并校验 IP。 */
+    static String extractIp(String body) {
+        if (body == null || body.isEmpty()) return "";
+        Matcher m = Pattern.compile(
+                "\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b").matcher(body);
+        while (m.find()) {
+            String ip = m.group();
+            boolean ok = true;
+            for (String part : ip.split("\\.")) {
+                if (Integer.parseInt(part) > 255) { ok = false; break; }
+            }
+            if (ok && !"0.0.0.0".equals(ip)) return ip;
+        }
+        // IPv6（api64 / trace 等返回时）：按分隔符切 token 后用 InetAddress
+        // 严格校验字面量，避免把 2606:…::2c7:5d 截成半截
+        for (String tok : body.split("[\\s\"'={}\\[\\],;<>]+")) {
+            if (!tok.contains(":")) continue;
+            try {
+                if (java.net.InetAddress.getByName(tok)
+                        instanceof java.net.Inet6Address) return tok;
+            } catch (Exception ignored) {}
+        }
+        return "";
     }
 
     // ---------- 工具 ----------

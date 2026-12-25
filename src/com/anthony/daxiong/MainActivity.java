@@ -124,7 +124,13 @@ public class MainActivity extends Activity {
     private TextView downSpeedView, upSpeedView, totalView, exitIpView;
     private TextView lanIpView, connCountHomeView, memView;
     private String lanIpCache = "—"; private long lanIpAt = 0;
-    private String exitIpText = "—";
+    // 出口/公网 IP：仪表盘与在线面板共用一份结果
+    private TextView exitIpLabelView, panelExitIpView;
+    private String exitIpText = "点击查询";
+    private String exitIpKey = "";      // 结果对应的状态（连接/模式/节点）
+    private long exitIpAt = 0;
+    private boolean exitIpQuerying = false;
+    private int exitIpSeq = 0;
     // 节点页
     private LinearLayout nodeListBox;
     private TextView testAllBtn, sortBtn, autoCheckView;
@@ -173,6 +179,8 @@ public class MainActivity extends Activity {
 
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            // 连接状态变化：出口 IP 自动重查（稍等核心/节点就绪）
+            handler.postDelayed(MainActivity.this::maybeQueryExitIp, 1200);
             if (!resumed) return;
             if (tab == 0) showPage(0);
             else if (tab == 3) refreshConnections();
@@ -1082,6 +1090,7 @@ public class MainActivity extends Activity {
         powerView = null;
         statusView = statusDot = durationView = null;
         downSpeedView = upSpeedView = totalView = exitIpView = null;
+        exitIpLabelView = panelExitIpView = null;
         lanIpView = connCountHomeView = memView = null;
         nodeListBox = null; testAllBtn = sortBtn = autoCheckView = null; autoCard = null;
         connListBox = null; connCountView = null;
@@ -1289,7 +1298,10 @@ public class MainActivity extends Activity {
         nodeCard.addView(segmented(modes, sel, idx -> {
             modeHint.setText(modeHints[idx]);
             toast(modes[idx] + "模式 · " + modeHints[idx]);
-            new Thread(() -> Core.setMode(this, modeKeys[idx])).start();
+            new Thread(() -> {
+                Core.setMode(this, modeKeys[idx]);
+                handler.postDelayed(this::maybeQueryExitIp, 800);
+            }).start();
         }));
         nodeCard.addView(modeHint);
         page.addView(nodeCard);
@@ -1321,13 +1333,16 @@ public class MainActivity extends Activity {
             copyText("lan", lanIpCache); toast("已复制内网 IP");
         });
         ipRow.addView(lanCard);
-        LinearLayout ipCard = infoCard("出口 IP", exitIpText);
+        LinearLayout ipCard = infoCard(exitIpLabel(), exitIpText);
         exitIpView = (TextView) ipCard.getTag();
+        exitIpLabelView = (TextView) ipCard.getChildAt(0);
         ipCard.setLayoutParams(toolLp(false));
         ipCard.setClickable(true);
-        ipCard.setOnClickListener(v -> { haptic(v); queryExitIp(); });
+        ipCard.setOnClickListener(v -> { haptic(v); queryExitIp(true); });
         ipRow.addView(ipCard);
         page.addView(ipRow);
+        renderExitIp();
+        maybeQueryExitIp();
 
         // 本地代理 + 连接数
         LinearLayout toolRow = hRow();
@@ -1704,21 +1719,79 @@ public class MainActivity extends Activity {
         if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, text));
     }
 
-    private void queryExitIp() {
-        if (!Core.isRunning(this)) { toast("先连接"); return; }
-        exitIpText = "查询中…";
+    /** 当前状态标识：结果只对这个状态有效，状态变了自动重查。 */
+    private String exitIpStateKey() {
+        if (!Core.isRunning(this)) return "off";
+        return "on|" + prefs().getString("mode", "rule")
+                + "|" + prefs().getString("node", "");
+    }
+
+    /** 标注清楚查的是什么：连接时节点出口，未连接时本机公网。 */
+    private String exitIpLabel() {
+        if (!Core.isRunning(this)) return "公网 IP · 本机";
+        return "direct".equals(prefs().getString("mode", "rule"))
+                ? "出口 IP · 直连" : "出口 IP · 节点";
+    }
+
+    private void renderExitIp() {
+        if (exitIpLabelView != null) exitIpLabelView.setText(exitIpLabel());
         if (exitIpView != null) exitIpView.setText(exitIpText);
+        if (panelExitIpView != null) {
+            panelExitIpView.setText(exitIpLabel() + "  " + exitIpText);
+        }
+    }
+
+    /** 状态变了 / 结果过期（5 分钟）/ 还没查过时自动查；有新结果不重复查。 */
+    private void maybeQueryExitIp() {
+        if (Core.isStarting(this)) return; // 等连接结果广播后再查，免得标错
+        boolean stale = !exitIpStateKey().equals(exitIpKey)
+                || exitIpAt == 0
+                || System.currentTimeMillis() - exitIpAt > 5 * 60 * 1000;
+        if (stale) queryExitIp(false);
+        else renderExitIp();
+    }
+
+    /**
+     * 查出口/公网 IP：连接时经本地代理查节点出口，未连接直连查本机公网。
+     * 后台线程多接口轮换（Core.queryPublicIp），不卡界面；查不到显示
+     * 可点的「点击重试」。仪表盘与在线面板共用同一份结果。
+     */
+    private void queryExitIp(boolean force) {
+        if (exitIpQuerying && !force) return;
+        if (Core.isStarting(this)) {
+            exitIpText = "查询中…";
+            renderExitIp();
+            handler.postDelayed(this::maybeQueryExitIp, 2000);
+            return;
+        }
+        final boolean viaProxy = Core.isRunning(this);
+        final String key = exitIpStateKey();
+        final int seq = ++exitIpSeq;
+        exitIpQuerying = true;
+        exitIpText = "查询中…";
+        renderExitIp();
         new Thread(() -> {
-            String ip = Core.queryExitIp();
+            String ip = Core.queryPublicIp(viaProxy);
             handler.post(() -> {
-                exitIpText = ip == null || ip.isEmpty() ? "没查到" : ip;
-                if (exitIpView != null) exitIpView.setText(exitIpText);
+                if (seq != exitIpSeq) return; // 已有更新的查询，丢弃旧结果
+                exitIpQuerying = false;
+                if (viaProxy != Core.isRunning(this)) {
+                    // 查询期间连接状态变了，结果作废，按新状态重查
+                    exitIpKey = "";
+                    maybeQueryExitIp();
+                    return;
+                }
+                exitIpKey = key;
+                exitIpAt = System.currentTimeMillis();
+                exitIpText = ip == null || ip.isEmpty() ? "点击重试" : ip;
+                renderExitIp();
             });
-        }).start();
+        }, "daxiong-exitip").start();
     }
 
     private void updateHomeDynamic() {
         if (statusView == null) return;
+        maybeQueryExitIp(); // 节点被自动切换等状态变化时跟上
         if (lanIpView != null) lanIpView.setText(lanIpText());
         if (memView != null && tick % 3 == 0) memView.setText(memText());
         if (connCountHomeView != null && tick % 3 == 0) {
@@ -1866,7 +1939,11 @@ public class MainActivity extends Activity {
 
     private void selectNode(String name) {
         prefs().edit().putString("node", name).apply();
-        new Thread(() -> Core.selectNode(this, name)).start();
+        new Thread(() -> {
+            Core.selectNode(this, name);
+            // 切节点后出口 IP 自动刷新
+            handler.postDelayed(this::maybeQueryExitIp, 800);
+        }).start();
         toast("已选 " + name);
         if (tab == 1) {
             if (autoCard != null) {
@@ -3337,7 +3414,16 @@ public class MainActivity extends Activity {
         panelTotalView = sub("本次 ↓ — · ↑ —");
         panelTotalView.setPadding(0, dp(5), 0, 0);
         status.addView(panelTotalView);
+        // 出口/公网 IP：与仪表盘共用同一份结果，点按刷新
+        panelExitIpView = ellipsize(tv(exitIpLabel() + "  " + exitIpText,
+                14, TEXT, true));
+        panelExitIpView.setPadding(0, dp(9), 0, dp(2));
+        panelExitIpView.setClickable(true);
+        panelExitIpView.setOnClickListener(v -> { haptic(v); queryExitIp(true); });
+        status.addView(panelExitIpView);
         page.addView(status);
+        renderExitIp();
+        maybeQueryExitIp();
 
         LinearLayout chartCard = card();
         chartCard.addView(tv("流量", 13, SUBTEXT, true));
@@ -3416,6 +3502,7 @@ public class MainActivity extends Activity {
 
     private void updatePanelDynamic() {
         if (tab != 15 || panelSpeedView == null) return;
+        maybeQueryExitIp();
         if (Core.isRunning(this)) {
             long[] t = Core.traffic();
             histDown.addLast(t[1]);
@@ -3584,7 +3671,10 @@ public class MainActivity extends Activity {
                 row.setOnClickListener(v -> {
                     haptic(v);
                     if (holder[0] != null) holder[0].dismiss();
-                    new Thread(() -> Core.selectGroupMember(this, g.name, member)).start();
+                    new Thread(() -> {
+                        Core.selectGroupMember(this, g.name, member);
+                        handler.postDelayed(this::maybeQueryExitIp, 800);
+                    }).start();
                     toast(g.name + " → " + member);
                     showPage(14);
                 });

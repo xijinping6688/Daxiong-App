@@ -24,7 +24,7 @@ cp "$OUT/aar/jni/arm64-v8a/libclash.so" "$OUT/aar/jni/arm64-v8a/libmihomo-jni.so
 "$BT/aapt2" compile --dir res -o "$OUT/gen/res.zip"
 "$BT/aapt2" link -o "$OUT/gen/base.apk" -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml --java "$OUT/gen" "$OUT/gen/res.zip" \
-  --min-sdk-version 26 --target-sdk-version 35 --version-code 9 --version-name 0.01
+  --min-sdk-version 26 --target-sdk-version 35 --version-code 11 --version-name 0.01
 
 # 3. Java 编译（纯 Java，无 androidx）
 find src "$OUT/gen" -name "*.java" > "$OUT/sources.txt"
