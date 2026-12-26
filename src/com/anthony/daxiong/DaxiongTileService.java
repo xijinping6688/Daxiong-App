@@ -22,6 +22,12 @@ public class DaxiongTileService extends TileService {
     }
 
     @Override
+    public void onTileRemoved() {
+        super.onTileRemoved();
+        Core.log("熊爪磁贴已从快捷设置移除");
+    }
+
+    @Override
     public void onStartListening() {
         super.onStartListening();
         updateTile();

@@ -97,6 +97,12 @@ public final class Core {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /** 节点/配置选择互斥锁：选节点、切机场、预选串行执行，防竞态串台。 */
+    private static final Object SELECT_LOCK = new Object();
+
+    /** 关键选择同步落盘（commit）：重启/杀进程也不丢，apply 异步写可能被杀掉。 */
+    private static void commit(SharedPreferences.Editor e) { e.commit(); }
+
     // ---------- 运行状态 ----------
     public static boolean isRunning(Context c) { return prefs(c).getBoolean("running", false); }
     public static boolean isStarting(Context c) { return prefs(c).getBoolean("starting", false); }
@@ -119,6 +125,7 @@ public final class Core {
     private static void broadcastState(Context c) {
         Intent i = new Intent(ACTION_STATE).setPackage(c.getPackageName());
         c.sendBroadcast(i);
+        DaxiongWidgets.updateAll(c);
         try {
             android.service.quicksettings.TileService.requestListeningState(c,
                     new android.content.ComponentName(c, DaxiongTileService.class));
@@ -397,6 +404,7 @@ public final class Core {
         if (err != null) return err;
         String yaml = activeYaml(c);
         if (yaml == null) return "还没有配置，请先导入订阅";
+        restoreSelection(c, yaml);
         String runtime = sanitizeConfig(c, yaml);
         installGeoAssets(c);
         // 清掉旧版遗留的 cache.db（里面记着被污染的组选中），只清一次
@@ -571,9 +579,13 @@ public final class Core {
             int indent = line.length() - line.replaceFirst("^\\s+", "").length();
             if (t.startsWith("- ") || t.equals("-")) {
                 String rest = t.length() > 1 ? t.substring(2).trim() : "";
-                if (inMembers && cur != null && indent > memberIndent) {
+                if (inMembers && cur != null && indent >= memberIndent
+                        && !isGroupKeyLine(rest)) {
+                    // 成员与 proxies: 同缩进也是合法 YAML（很多机场这么写），
+                    // 旧版要求成员缩进更深，这类配置成员全丢、选中映射为空，
+                    // 核心只能用默认节点——表现为「记不住上次选的节点」。
                     String member = unquote(rest);
-                    if (!member.isEmpty() && !member.contains(":")) cur.members.add(member);
+                    if (!member.isEmpty()) cur.members.add(member);
                     continue;
                 }
                 cur = new Group();
@@ -584,7 +596,7 @@ public final class Core {
                     cur.type = flowVal(rest, "type");
                     String proxies = flowList(rest, "proxies");
                     if (proxies != null) {
-                        for (String p : proxies.split(",")) {
+                        for (String p : splitFlow(proxies)) {
                             String member = unquote(p);
                             if (!member.isEmpty()) cur.members.add(member);
                         }
@@ -630,11 +642,50 @@ public final class Core {
     private static void addFlowMembers(Group g, String rest) {
         rest = rest.trim();
         if (rest.startsWith("[") && rest.endsWith("]")) {
-            for (String p : rest.substring(1, rest.length() - 1).split(",")) {
+            for (String p : splitFlow(rest.substring(1, rest.length() - 1))) {
                 String member = unquote(p);
                 if (!member.isEmpty()) g.members.add(member);
             }
         }
+    }
+
+    /** "- name: x" 这类组定义行（与成员行区分，节点名可含冒号）。 */
+    private static boolean isGroupKeyLine(String rest) {
+        Matcher m = Pattern.compile("^([A-Za-z][A-Za-z0-9_-]*)\\s*:").matcher(rest);
+        if (!m.find()) return false;
+        switch (m.group(1)) {
+            case "name": case "type": case "proxies": case "use": case "url":
+            case "interval": case "timeout": case "lazy": case "tolerance":
+            case "filter": case "exclude-filter": case "exclude-type":
+            case "expected-status": case "max-failed-times": case "hidden":
+            case "icon": case "disable-udp": case "include-all":
+            case "include-all-proxies": case "include-all-providers":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** 流式列表按逗号拆分，尊重引号（节点名可含逗号）。 */
+    private static List<String> splitFlow(String s) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        char quote = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (quote != 0) {
+                cur.append(ch);
+                if (ch == quote) quote = 0;
+            } else if (ch == '\'' || ch == '"') {
+                quote = ch;
+                cur.append(ch);
+            } else if (ch == ',') {
+                out.add(cur.toString());
+                cur.setLength(0);
+            } else cur.append(ch);
+        }
+        if (cur.length() > 0) out.add(cur.toString());
+        return out;
     }
 
     /** 主策略组：MATCH 规则指向的组优先，其次第一个 select 组。 */
@@ -681,14 +732,34 @@ public final class Core {
             map.put(main, node);
             return map;
         }
-        // 节点不在主组里：找一个含该节点、且被主组包含的 select 子组，
-        // 子组选节点 + 主组选子组；其余分流组一律不动。
-        for (Group g : gs) {
-            if ("select".equalsIgnoreCase(g.type) && g.members.contains(node)
-                    && mainGroup.members.contains(g.name)) {
+        // 节点不在主组直属成员里：沿 select 子组找一条到节点的路径
+        // （主组 -> 子组 -> ... -> 节点），逐级选中；其余分流组不动。
+        Map<String, Group> byName = new LinkedHashMap<>();
+        for (Group g : gs) byName.put(g.name, g);
+        Map<String, String> parent = new LinkedHashMap<>(); // 组 -> 上级组
+        java.util.ArrayDeque<Group> queue = new java.util.ArrayDeque<>();
+        Set<String> seen = new HashSet<>();
+        queue.add(mainGroup);
+        seen.add(main);
+        while (!queue.isEmpty()) {
+            Group g = queue.poll();
+            if (g.members.contains(node)) {
                 map.put(g.name, node);
-                map.put(main, g.name);
+                String child = g.name;
+                while (parent.containsKey(child)) {
+                    String par = parent.get(child);
+                    map.put(par, child);
+                    child = par;
+                }
                 return map;
+            }
+            for (String member : g.members) {
+                Group sub = byName.get(member);
+                if (sub != null && "select".equalsIgnoreCase(sub.type)
+                        && seen.add(sub.name)) {
+                    parent.put(sub.name, g.name);
+                    queue.add(sub);
+                }
             }
         }
         // 兜底：第一个含该节点的 select 组（仍只动一个组，不污染其他分流组）
@@ -698,6 +769,7 @@ public final class Core {
                 return map;
             }
         }
+        log("选中节点 " + node + " 不在任何可选手选组里，无法下发（主组 " + main + "）");
         return map;
     }
 
@@ -710,7 +782,7 @@ public final class Core {
      * 未连接时只保存，连接时 quickSetup 会按保存的模式下发。后台线程调用。
      */
     public static void setMode(Context c, String mode) {
-        prefs(c).edit().putString("mode", mode).apply();
+        commit(prefs(c).edit().putString("mode", mode));
         log("切换模式：" + mode);
         if (!coreSetupDone) return;
         applyModeAndPort(c);
@@ -719,10 +791,103 @@ public final class Core {
         if (isRunning(c)) closeAllConnections(c);
     }
 
-    /** 用户在策略组页手动选的组选中（大雄式代理组切换），持久保存。 */
-    public static JSONObject groupSelections(Context c) {
-        try { return new JSONObject(prefs(c).getString("groupSelections", "{}")); }
+    // ---------- 每配置一份选中（FlClash 式：未连接/切换前可选，切换后按已选生效） ----------
+    private static JSONObject profileNodes(Context c) {
+        try { return new JSONObject(prefs(c).getString("profileNodes", "{}")); }
         catch (Exception e) { return new JSONObject(); }
+    }
+
+    /** 某配置预选/记住的节点（切换前就能选，切换后直接用它，不被默认节点覆盖）。 */
+    public static String savedNodeForProfile(Context c, String id) {
+        if (id == null || id.isEmpty()) return "";
+        return profileNodes(c).optString(id, "");
+    }
+
+    public static void saveNodeForProfile(Context c, String id, String node) {
+        if (id == null || id.isEmpty() || node == null || node.isEmpty()) return;
+        try {
+            JSONObject all = profileNodes(c);
+            all.put(id, node);
+            commit(prefs(c).edit().putString("profileNodes", all.toString()));
+        } catch (Exception ignored) {}
+    }
+
+    private static String activeProfileId(Context c) {
+        JSONObject p = activeProfile(c);
+        return p != null ? p.optString("id") : prefs(c).getString("activeProfile", "");
+    }
+
+    private static boolean nodeExists(String yaml, String node) {
+        if (yaml == null || node == null || node.isEmpty()) return false;
+        for (Node n : parseNodes(yaml)) if (n.name.equals(node)) return true;
+        for (Group g : parseGroups(yaml)) if (g.name.equals(node)) return true;
+        return false;
+    }
+
+    /**
+     * 给任意配置预选节点（包括还没切换过去的配置，FlClash 式）。
+     * 正在用的配置：同步当前节点并立即下发；未激活的只持久保存，切换时生效。
+     * 返回 null=成功。后台线程调用。
+     */
+    public static String preselectNode(Context c, String profileId, String node) {
+      synchronized (SELECT_LOCK) { return preselectNodeLocked(c, profileId, node); }
+    }
+
+    private static String preselectNodeLocked(Context c, String profileId, String node) {
+        String yaml = profileYaml(c, profileId);
+        if (yaml == null) return "配置文件不存在";
+        if (!nodeExists(yaml, node)) return "这个配置里没有该节点";
+        saveNodeForProfile(c, profileId, node);
+        if (profileId.equals(activeProfileId(c))) {
+            selectNode(c, node);
+        } else {
+            log("已为配置预选节点：" + node + "（切换后生效）");
+        }
+        return null;
+    }
+
+    /** 用户在策略组页手动选的组选中，按配置分开存（切换配置不串）。 */
+    public static JSONObject groupSelections(Context c) {
+        try {
+            JSONObject byProfile = new JSONObject(
+                    prefs(c).getString("groupSelectionsByProfile", "{}"));
+            String id = activeProfileId(c);
+            JSONObject mine = byProfile.optJSONObject(id);
+            if (mine != null) return mine;
+            // 旧版全局一份：首次迁移给当前配置，之后各配置独立
+            JSONObject legacy = new JSONObject(prefs(c).getString("groupSelections", "{}"));
+            if (legacy.length() > 0 && !id.isEmpty()) {
+                byProfile.put(id, legacy);
+                commit(prefs(c).edit()
+                        .putString("groupSelectionsByProfile", byProfile.toString())
+                        .remove("groupSelections"));
+                return legacy;
+            }
+            return new JSONObject();
+        } catch (Exception e) { return new JSONObject(); }
+    }
+
+    private static void saveGroupSelections(Context c, JSONObject sel) {
+        saveGroupSelectionsFor(c, activeProfileId(c), sel);
+    }
+
+    private static JSONObject groupSelectionsFor(Context c, String id) {
+        try {
+            JSONObject byProfile = new JSONObject(
+                    prefs(c).getString("groupSelectionsByProfile", "{}"));
+            JSONObject mine = byProfile.optJSONObject(id);
+            return mine != null ? mine : new JSONObject();
+        } catch (Exception e) { return new JSONObject(); }
+    }
+
+    private static void saveGroupSelectionsFor(Context c, String id, JSONObject sel) {
+        try {
+            JSONObject byProfile = new JSONObject(
+                    prefs(c).getString("groupSelectionsByProfile", "{}"));
+            byProfile.put(id, sel);
+            commit(prefs(c).edit()
+                    .putString("groupSelectionsByProfile", byProfile.toString()));
+        } catch (Exception ignored) {}
     }
 
     public static String groupSelection(Context c, String group) {
@@ -731,16 +896,31 @@ public final class Core {
 
     /** 在策略组里选成员：保存 + 下发核心；主组选到节点时同步当前节点。后台线程调用。 */
     public static void selectGroupMember(Context c, String group, String member) {
+        selectGroupMember(c, activeProfileId(c), group, member);
+    }
+
+    /**
+     * 带配置 id 的组选中：点击时捕获 id，线程执行时若已切到别的机场，
+     * 只存进原机场自己的记录，绝不串到新机场、也不动当前节点。
+     */
+    public static void selectGroupMember(Context c, String profileId,
+                                         String group, String member) {
+      synchronized (SELECT_LOCK) {
         try {
-            JSONObject sel = groupSelections(c);
+            JSONObject sel = groupSelectionsFor(c, profileId);
             sel.put(group, member);
-            prefs(c).edit().putString("groupSelections", sel.toString()).apply();
+            saveGroupSelectionsFor(c, profileId, sel);
         } catch (Exception ignored) {}
+        if (!profileId.equals(activeProfileId(c))) {
+            log("策略组选中已存入原配置（已切走，不串台）：" + group + " -> " + member);
+            return;
+        }
         String yaml = activeYaml(c);
         if (yaml != null && group.equals(detectGroup(yaml))) {
             for (Node n : parseNodes(yaml)) {
                 if (n.name.equals(member)) {
-                    prefs(c).edit().putString("node", member).apply();
+                    commit(prefs(c).edit().putString("node", member));
+                    saveNodeForProfile(c, profileId, member);
                     break;
                 }
             }
@@ -751,22 +931,35 @@ public final class Core {
             applySelectionMap(c, map);
         }
         log("策略组 " + group + " -> " + member);
+      }
+    }
+
+    /** 全部选中映射：手动组选中打底，预选节点最后覆盖（节点选择优先，不被旧组选中盖掉）。 */
+    private static Map<String, String> fullSelectionMap(Context c, String yaml) {
+        Map<String, String> map = new LinkedHashMap<>();
+        if ("direct".equals(currentMode(c))) return map;
+        JSONObject manual = groupSelections(c);
+        java.util.Iterator<String> keys = manual.keys();
+        while (keys.hasNext()) {
+            String g = keys.next();
+            String member = manual.optString(g);
+            // 只保留当前配置里真实存在的组/成员，旧配置残留不下发
+            for (Group gr : parseGroups(yaml)) {
+                if (gr.name.equals(g) && gr.members.contains(member)) {
+                    map.put(g, member);
+                    break;
+                }
+            }
+        }
+        map.putAll(selectionMap(yaml, currentNode(c, yaml), currentMode(c)));
+        return map;
     }
 
     private static JSONObject selectedMapJson(Context c, String yaml) {
         JSONObject json = new JSONObject();
         try {
-            for (Map.Entry<String, String> e
-                    : selectionMap(yaml, prefs(c).getString("node", ""), currentMode(c)).entrySet()) {
+            for (Map.Entry<String, String> e : fullSelectionMap(c, yaml).entrySet()) {
                 json.put(e.getKey(), e.getValue());
-            }
-            if (!"direct".equals(currentMode(c))) {
-                JSONObject manual = groupSelections(c);
-                java.util.Iterator<String> keys = manual.keys();
-                while (keys.hasNext()) {
-                    String g = keys.next();
-                    json.put(g, manual.optString(g));
-                }
             }
         } catch (Exception ignored) {}
         return json;
@@ -774,33 +967,92 @@ public final class Core {
 
     /** 选节点：存 prefs + 按当前模式下发（规则只动主组，全局只动 GLOBAL）。后台线程调用。 */
     public static void selectNode(Context c, String node) {
+        selectNodeForProfile(c, activeProfileId(c), node);
+    }
+
+    /**
+     * 带配置 id 选节点（点击时捕获 id）：每个机场记住自己上次选的节点；
+     * 线程执行时若已切到别的机场，只更新原机场的记忆，不串台、
+     * 不改当前机场的节点。同步落盘，重启/断开重连/切模式后仍是它。
+     */
+    public static void selectNodeForProfile(Context c, String profileId, String node) {
+      synchronized (SELECT_LOCK) {
+        saveNodeForProfile(c, profileId, node);
+        if (!profileId.equals(activeProfileId(c))) {
+            log("节点已存入原配置（已切走，不串台）：" + node);
+            return;
+        }
         String yaml = activeYaml(c);
         String main = yaml != null ? detectGroup(yaml) : "GLOBAL";
-        prefs(c).edit().putString("node", node).putString("group", main).apply();
+        commit(prefs(c).edit().putString("node", node).putString("group", main));
         try {
+            // 清掉会盖住预选节点的旧手动组选中（主组/子组/GLOBAL，两种模式都清）
             JSONObject sel = groupSelections(c);
-            if (sel.has(main)) {
-                sel.remove(main);
-                prefs(c).edit().putString("groupSelections", sel.toString()).apply();
+            boolean changed = false;
+            for (String mode : new String[]{"rule", "global"}) {
+                for (String g : selectionMap(yaml, node, mode).keySet()) {
+                    if (sel.has(g)) { sel.remove(g); changed = true; }
+                }
             }
+            if (sel.has(main)) { sel.remove(main); changed = true; }
+            if (changed) saveGroupSelections(c, sel);
         } catch (Exception ignored) {}
         if (!coreSetupDone || yaml == null) return;
         applySelectionMap(c, selectionMap(yaml, node, currentMode(c)));
         log("已选节点：" + node);
+      }
+    }
+
+    /** 当前机场应生效的节点：本机场记住的优先，其次全局记录，最后默认。 */
+    public static String currentNode(Context c) {
+        return currentNode(c, activeYaml(c));
+    }
+
+    private static String currentNode(Context c, String yaml) {
+        String saved = savedNodeForProfile(c, activeProfileId(c));
+        if (nodeExists(yaml, saved)) return saved;
+        String global = prefs(c).getString("node", "");
+        if (nodeExists(yaml, global)) return global;
+        return defaultNode(yaml);
+    }
+
+    /** 默认节点：主组第一个非 DIRECT/REJECT 成员，否则第一个节点。 */
+    private static String defaultNode(String yaml) {
+        if (yaml == null) return "";
+        String main = detectGroup(yaml);
+        for (Group g : parseGroups(yaml)) {
+            if (g.name.equals(main)) {
+                for (String m : g.members) {
+                    if (!"DIRECT".equals(m) && !"REJECT".equals(m)
+                            && nodeExists(yaml, m)) return m;
+                }
+            }
+        }
+        List<Node> nodes = parseNodes(yaml);
+        return nodes.isEmpty() ? "" : nodes.get(0).name;
+    }
+
+    /**
+     * 下发前校正当前节点：以本机场记住的节点为准写回全局记录，
+     * 防止切机场/订阅更新/旧版残留把节点冲成别的机场的或默认的。
+     * 记住的节点已不存在（订阅改名）才回退默认，且不覆盖原记忆，
+     * 节点回来时还能恢复。
+     */
+    private static void restoreSelection(Context c, String yaml) {
+        String id = activeProfileId(c);
+        String saved = savedNodeForProfile(c, id);
+        String node = currentNode(c, yaml);
+        if (!node.equals(prefs(c).getString("node", ""))) {
+            commit(prefs(c).edit().putString("node", node)
+                    .putString("group", detectGroup(yaml)));
+        }
+        log("恢复选中节点：" + node + (saved.equals(node) ? "（本配置记忆）"
+                : saved.isEmpty() ? "（无记忆，用默认）"
+                : "（记忆节点 " + saved + " 已不存在，暂用默认）"));
     }
 
     private static void reapplySelection(Context c, String yaml) {
-        Map<String, String> map = new LinkedHashMap<>(
-                selectionMap(yaml, prefs(c).getString("node", ""), currentMode(c)));
-        if (!"direct".equals(currentMode(c))) {
-            JSONObject manual = groupSelections(c);
-            java.util.Iterator<String> keys = manual.keys();
-            while (keys.hasNext()) {
-                String g = keys.next();
-                map.put(g, manual.optString(g));
-            }
-        }
-        applySelectionMap(c, map);
+        applySelectionMap(c, fullSelectionMap(c, yaml));
     }
 
     /** 核心当前代理快照（策略组 now/all/type），未下发返回空。后台线程调用。 */
@@ -956,23 +1208,27 @@ public final class Core {
         return readFile(profileFile(c, p.optString("id")));
     }
 
-    /** 切换激活配置并校正选中节点（旧节点不在新配置里则选第一个）。 */
+    /**
+     * 切换激活配置：用这个机场自己记住的节点，绝不继承别的机场的节点，
+     * 也不把回退的默认节点写进它的记忆（旧版两样都做，切机场就串台/
+     * 变默认，用户原话「一切换到其他的机场，节点就跑到其他地方了」）。
+     * 记住的节点不存在才暂用默认，原记忆保留。
+     */
     public static String activate(Context c, String id) {
+      synchronized (SELECT_LOCK) {
         String yaml = readFile(profileFile(c, id));
         if (yaml == null) return "配置文件不存在";
-        prefs(c).edit().putString("activeProfile", id).apply();
         List<Node> nodes = parseNodes(yaml);
         String group = detectGroup(yaml);
-        String node = prefs(c).getString("node", "");
-        boolean found = false;
-        for (Node n : nodes) if (n.name.equals(node)) { found = true; break; }
-        if (!found) {
-            for (Group g : parseGroups(yaml)) if (g.name.equals(node)) { found = true; break; }
-        }
-        if (!found) node = nodes.isEmpty() ? "" : nodes.get(0).name;
-        prefs(c).edit().putString("group", group).putString("node", node).apply();
-        log("已切换配置，节点 " + nodes.size() + " 个，主组 " + group + "，当前节点 " + node);
+        String saved = savedNodeForProfile(c, id);
+        String node = nodeExists(yaml, saved) ? saved : defaultNode(yaml);
+        commit(prefs(c).edit().putString("activeProfile", id)
+                .putString("group", group).putString("node", node));
+        log("已切换配置，节点 " + nodes.size() + " 个，主组 " + group
+                + "，当前节点 " + node
+                + (saved.equals(node) ? "（本配置记忆）" : "（默认）"));
         return null;
+      }
     }
 
     public static boolean renameProfile(Context c, String id, String name) {
@@ -998,6 +1254,15 @@ public final class Core {
         }
         saveProfiles(c, keep);
         profileFile(c, id).delete();
+        try {
+            JSONObject pn = profileNodes(c);
+            pn.remove(id);
+            JSONObject byProfile = new JSONObject(
+                    prefs(c).getString("groupSelectionsByProfile", "{}"));
+            byProfile.remove(id);
+            prefs(c).edit().putString("profileNodes", pn.toString())
+                    .putString("groupSelectionsByProfile", byProfile.toString()).apply();
+        } catch (Exception ignored) {}
         if (id.equals(prefs(c).getString("activeProfile", ""))) {
             if (keep.length() > 0) activate(c, keep.optJSONObject(0).optString("id"));
             else prefs(c).edit().remove("activeProfile").remove("node").remove("group").apply();
@@ -1485,23 +1750,23 @@ public final class Core {
      * （端口没监听必然失败），所以经常「没查到」。
      * 必须在后台线程调用。
      */
+    // 只用 IPv4 接口：节点有 IPv6 出口时 cloudflare trace / ip.sb
+    // 会返回 IPv6，长串截断又难看，用户只要 IPv4。
     private static final String[] EXIT_IP_URLS_PROXY = {
             "https://api.ipify.org?format=json",
-            "https://www.cloudflare.com/cdn-cgi/trace",
-            "https://api.ip.sb/ip",
+            "https://api-ipv4.ip.sb/ip",
+            "https://ipv4.icanhazip.com",
             "https://ipinfo.io/ip",
-            "https://icanhazip.com",
             "https://checkip.amazonaws.com",
-            "https://api64.ipify.org?format=json",
+            "https://api4.ipify.org?format=json",
     };
     private static final String[] EXIT_IP_URLS_DIRECT = {
-            "https://www.cloudflare.com/cdn-cgi/trace",
-            "https://api.ip.sb/ip",
             "https://api.ipify.org?format=json",
-            "https://ipinfo.io/ip",
             "https://myip.ipip.net",
             "https://ip.3322.net",
-            "https://icanhazip.com",
+            "https://api-ipv4.ip.sb/ip",
+            "https://ipv4.icanhazip.com",
+            "https://ipinfo.io/ip",
             "https://checkip.amazonaws.com",
     };
     private static int exitIpRotate = 0;
@@ -1513,33 +1778,44 @@ public final class Core {
 
     public static String queryPublicIp(boolean viaProxy) {
         String[] urls = viaProxy ? EXIT_IP_URLS_PROXY : EXIT_IP_URLS_DIRECT;
-        int start;
-        synchronized (Core.class) { start = exitIpRotate++ % urls.length; }
         Proxy proxy = viaProxy
                 ? new Proxy(Proxy.Type.HTTP,
                         new InetSocketAddress("127.0.0.1", MIXED_PORT))
                 : Proxy.NO_PROXY;
-        // 第一轮全接口轮换（起点每次错开，分散单接口故障），第二轮重试前几个
-        for (int round = 0; round < 2; round++) {
-            int count = round == 0 ? urls.length : Math.min(4, urls.length);
-            for (int i = 0; i < count; i++) {
-                String url = urls[(start + i + round) % urls.length];
-                String ip = fetchIpFrom(url, proxy, round == 0 ? 3500 : 5000);
-                if (!ip.isEmpty()) {
-                    log((viaProxy ? "出口 IP " : "公网 IP ") + ip
-                            + "（" + hostOf(url) + "）");
-                    return ip;
-                }
-            }
-            if (round == 0) {
-                try { Thread.sleep(600); } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return "";
-                }
-            }
+        // 稳定显示：固定接口顺序（不再轮换起点）、多接口多数表决。
+        // 节点多出口/负载均衡时每个接口可能返回不同 IP，单查一次就
+        // 一会儿一变；查到两个一致就定版，分歧时第三个裁决，
+        // 仍无多数就用第一个（不来回跳）。规则模式下个别接口被判
+        // 直连返回本机 IP 时，多数表决也能把它压下去。
+        java.util.List<String> got = new java.util.ArrayList<>();
+        for (int i = 0; i < urls.length && got.size() < 3; i++) {
+            String ip = fetchIpFrom(urls[i], proxy, 3000);
+            if (ip.isEmpty()) continue;
+            got.add(ip);
+            if (got.size() == 2 && got.get(0).equals(got.get(1))) break;
         }
-        log((viaProxy ? "出口 IP" : "公网 IP") + "查询失败：多接口两轮均未查到");
-        return "";
+        if (got.isEmpty()) {
+            // 一轮全失败：隔一会儿只重试第一个接口
+            try { Thread.sleep(600); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "";
+            }
+            String ip = fetchIpFrom(urls[0], proxy, 5000);
+            if (!ip.isEmpty()) got.add(ip);
+        }
+        if (got.isEmpty()) {
+            log((viaProxy ? "出口 IP" : "公网 IP") + "查询失败：多接口均未查到");
+            return "";
+        }
+        String pick = got.get(0);
+        for (String ip : got) {
+            int n = 0;
+            for (String o : got) if (o.equals(ip)) n++;
+            if (n >= 2) { pick = ip; break; }
+        }
+        log((viaProxy ? "出口 IP " : "公网 IP ") + pick
+                + (got.size() > 1 ? "（" + got.size() + " 接口表决 " + got + "）" : ""));
+        return pick;
     }
 
     private static String fetchIpFrom(String url, Proxy proxy, int timeoutMs) {
@@ -1579,15 +1855,7 @@ public final class Core {
             }
             if (ok && !"0.0.0.0".equals(ip)) return ip;
         }
-        // IPv6（api64 / trace 等返回时）：按分隔符切 token 后用 InetAddress
-        // 严格校验字面量，避免把 2606:…::2c7:5d 截成半截
-        for (String tok : body.split("[\\s\"'={}\\[\\],;<>]+")) {
-            if (!tok.contains(":")) continue;
-            try {
-                if (java.net.InetAddress.getByName(tok)
-                        instanceof java.net.Inet6Address) return tok;
-            } catch (Exception ignored) {}
-        }
+        // 只认 IPv4：接口返回 IPv6 时当没查到，换下一个接口
         return "";
     }
 

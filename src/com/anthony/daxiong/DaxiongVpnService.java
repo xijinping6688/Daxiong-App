@@ -149,13 +149,26 @@ public class DaxiongVpnService extends VpnService {
         }
     }
 
-    /** 通知文案：已连接 · 模式 · 节点（· 出口IP）。不写吓人的话。 */
+    /** 已连接时长 01:23:45（超过一天显示 1天 01:23:45）。 */
+    private String connectedDuration() {
+        long started = Core.prefs(this).getLong("startedAt", 0);
+        if (started <= 0) return "";
+        long sec = Math.max(0, (System.currentTimeMillis() - started) / 1000);
+        long d = sec / 86400;
+        String hms = String.format(java.util.Locale.CHINA, "%02d:%02d:%02d",
+                (sec % 86400) / 3600, (sec % 3600) / 60, sec % 60);
+        return d > 0 ? d + "天 " + hms : hms;
+    }
+
+    /** 通知文案一行：节点 · 模式 · 已连接时长。不堆叠、不写吓人的话。 */
     private String notifText() {
         String node = Core.prefs(this).getString("node", "");
         String mode = modeLabel(Core.prefs(this).getString("mode", "rule"));
-        StringBuilder sb = new StringBuilder("已连接 · ").append(mode);
-        if (!node.isEmpty()) sb.append(" · ").append(node);
-        if (!exitIp.isEmpty()) sb.append(" · ").append(exitIp);
+        StringBuilder sb = new StringBuilder();
+        if (!node.isEmpty()) sb.append(node).append(" · ");
+        sb.append(mode).append("模式");
+        String dur = connectedDuration();
+        if (!dur.isEmpty()) sb.append(" · 已连接 ").append(dur);
         return sb.toString();
     }
 
@@ -191,6 +204,7 @@ public class DaxiongVpnService extends VpnService {
     /** 通知速度：连接中 1.5 秒刷新标题里的 ↓/↑ 速度，断开自动停，不费电。 */
     private void notifSpeedLoop() {
         try {
+            int cycle = 0;
             while (Core.isRunning(this)) {
                 Thread.sleep(1500);
                 if (!Core.isRunning(this)) return;
@@ -198,6 +212,18 @@ public class DaxiongVpnService extends VpnService {
                 lastUpSpeed = t[0];
                 lastDownSpeed = t[1];
                 updateNotification();
+                // 小组件低频刷新：约 3 秒刷速度、约 6 秒带连接数；断开循环即停，不轮询
+                cycle++;
+                if (cycle % 2 == 0) {
+                    int conn = -1;
+                    if (cycle % 4 == 0) {
+                        try {
+                            conn = Core.connections(this).length();
+                            Core.prefs(this).edit().putInt("widgetConnCount", conn).apply();
+                        } catch (Exception ignored) {}
+                    }
+                    DaxiongWidgets.updateAll(this, t, conn);
+                }
             }
         } catch (Exception ignored) {}
     }
@@ -242,6 +268,8 @@ public class DaxiongVpnService extends VpnService {
 
     private void autoPickFastest() {
         try {
+            String profileId = Core.prefs(this).getString("activeProfile", "");
+            String nodeAtStart = Core.prefs(this).getString("node", "");
             String yaml = Core.activeYaml(this);
             if (yaml == null) return;
             java.util.List<Core.Node> nodes = Core.parseNodes(yaml);
@@ -252,8 +280,11 @@ public class DaxiongVpnService extends VpnService {
                 int ms = Core.testDelay(this, n);
                 if (ms > 0 && ms < bestMs) { bestMs = ms; best = n; }
             }
-            if (best != null && Core.isRunning(this)) {
-                Core.selectNode(this, best.name);
+            // 测速期间用户切了机场或手动选了节点：放弃自动选择，不覆盖
+            if (best != null && Core.isRunning(this)
+                    && profileId.equals(Core.prefs(this).getString("activeProfile", ""))
+                    && nodeAtStart.equals(Core.prefs(this).getString("node", ""))) {
+                Core.selectNodeForProfile(this, profileId, best.name);
                 Core.closeAllConnections(this);
                 Core.log("自动选择最优节点：" + best.name + "（" + bestMs + "ms）");
                 updateNotification();
@@ -346,7 +377,7 @@ public class DaxiongVpnService extends VpnService {
         }
     }
 
-    /** 已连接通知：标题直接显示实时速度，展开看模式/节点/出口。 */
+    /** 已连接通知：标题实时速度，正文节点·模式·已连接时长，展开看出口。 */
     private void updateNotification() {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
@@ -354,7 +385,8 @@ public class DaxiongVpnService extends VpnService {
                 + "  ↑ " + Core.fmtSpeed(lastUpSpeed);
         String text = notifText();
         String big = text + "\n↓ 下载 " + Core.fmtSpeed(lastDownSpeed)
-                + " · ↑ 上传 " + Core.fmtSpeed(lastUpSpeed);
+                + " · ↑ 上传 " + Core.fmtSpeed(lastUpSpeed)
+                + (exitIp.isEmpty() ? "" : "\n出口 IP " + exitIp);
         nm.notify(NOTIF_ID, buildNotification(title, text, big));
     }
 
@@ -384,6 +416,11 @@ public class DaxiongVpnService extends VpnService {
                 .setContentIntent(openPi)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setShowWhen(Core.isRunning(this)
+                        && Core.prefs(this).getLong("startedAt", 0) > 0)
+                .setWhen(Core.prefs(this).getLong("startedAt",
+                        System.currentTimeMillis()))
+                .setUsesChronometer(Core.isRunning(this))
                 .addAction(new Notification.Action.Builder(null, "停止", stopPi).build());
         if (bigText != null) {
             b.setStyle(new Notification.BigTextStyle().bigText(bigText));

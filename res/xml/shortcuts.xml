@@ -3,26 +3,28 @@
     <shortcut
         android:shortcutId="toggle"
         android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_launcher_round"
         android:shortcutShortLabel="@string/shortcut_toggle_short"
         android:shortcutLongLabel="@string/shortcut_toggle_long">
         <intent
-            android:action="android.intent.action.VIEW"
+            android:action="com.anthony.daxiong.SHORTCUT_TOGGLE"
             android:targetPackage="com.anthony.daxiong"
             android:targetClass="com.anthony.daxiong.MainActivity">
+            <categories android:name="android.intent.category.DEFAULT" />
             <extra android:name="shortcut" android:value="toggle" />
         </intent>
     </shortcut>
     <shortcut
         android:shortcutId="panel"
         android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_launcher_round"
         android:shortcutShortLabel="@string/shortcut_panel_short"
         android:shortcutLongLabel="@string/shortcut_panel_long">
         <intent
-            android:action="android.intent.action.VIEW"
+            android:action="com.anthony.daxiong.SHORTCUT_PANEL"
             android:targetPackage="com.anthony.daxiong"
             android:targetClass="com.anthony.daxiong.MainActivity">
+            <categories android:name="android.intent.category.DEFAULT" />
             <extra android:name="shortcut" android:value="panel" />
         </intent>
     </shortcut>

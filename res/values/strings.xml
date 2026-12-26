@@ -4,4 +4,10 @@
     <string name="shortcut_toggle_long">大雄一键开关</string>
     <string name="shortcut_panel_short">在线面板</string>
     <string name="shortcut_panel_long">大雄在线面板</string>
+    <string name="widget_toggle_desc">点一下开关代理</string>
+    <string name="widget_status_desc">连接状态、节点与模式</string>
+    <string name="widget_speed_desc">实时上下行速度</string>
+    <string name="widget_mode_desc">规则 / 全局 / 直连一键切换</string>
+    <string name="widget_traffic_desc">订阅剩余流量与本次流量</string>
+    <string name="widget_panel_desc">在线面板：状态、速度、连接数</string>
 </resources>
