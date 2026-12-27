@@ -1,5 +1,7 @@
 # 大雄 v0.02
 
+[![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do)
+
 > 本项目已链接并认可 [LINUX DO](https://linux.do) 社区，感谢社区佬友们的反馈与支持。
 
 ## v0.02 更新内容
