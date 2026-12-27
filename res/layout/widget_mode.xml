@@ -4,7 +4,7 @@
         <ImageView android:id="@+id/w_paw" android:layout_width="28dp" android:layout_height="28dp" android:src="@mipmap/ic_launcher_foreground" android:scaleType="fitCenter"/>
         <TextView android:id="@+id/w_status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginLeft="6dp" android:text="未连接" android:textSize="13sp" android:textColor="#FFFFFF" android:textStyle="bold"/>
         <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-        <TextView android:id="@+id/w_node" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="大雄" android:textSize="11sp" android:textColor="#8FA3B5" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/w_node" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="大雄" android:textSize="11sp" android:textColor="#A8BCD0" android:maxLines="1" android:ellipsize="end"/>
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="8dp">
         <TextView android:id="@+id/w_mode_rule" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:gravity="center" android:text="规则" android:textSize="15sp" android:textColor="#FFFFFF" android:background="@drawable/widget_chip"/>

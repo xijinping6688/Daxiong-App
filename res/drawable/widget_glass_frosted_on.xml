@@ -1,24 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 真液态玻璃：透亮填充 + 顶部镜面反光 + 亮边缘，桌面壁纸透出 -->
+<!-- 优美液态玻璃：深蓝紫极光本体 + 顶部镜面高光 + 天蓝折射边缘 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="24dp"/>
-            <gradient android:angle="315" android:startColor="#D9144A42" android:centerColor="#CC0F342E" android:endColor="#D90A2422"/>
-            <padding android:left="14dp" android:top="12dp" android:right="14dp" android:bottom="12dp"/>
+            <corners android:radius="28dp"/>
+            <gradient android:angle="315" android:startColor="#E0164A5E" android:centerColor="#D6103242" android:endColor="#E00A2438"/>
+            <padding android:left="16dp" android:top="14dp" android:right="16dp" android:bottom="14dp"/>
         </shape>
     </item>
-    <item android:left="1dp" android:top="1dp" android:right="1dp" android:bottom="72dp">
+    <item android:left="2dp" android:top="2dp" android:right="2dp" android:bottom="84dp">
         <shape android:shape="rectangle">
-            <corners android:radius="23dp"/>
-            <gradient android:angle="270" android:startColor="#40FFFFFF" android:endColor="#00000000"/>
+            <corners android:radius="26dp"/>
+            <gradient android:angle="270" android:startColor="#30FFFFFF" android:endColor="#00000000"/>
+        </shape>
+    </item>
+    <item android:left="10dp" android:top="3dp" android:right="60dp" android:bottom="110dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp"/>
+            <gradient android:angle="135" android:startColor="#22FFFFFF" android:endColor="#00000000"/>
+        </shape>
+    </item>
+    <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="25dp"/>
+            <solid android:color="#00000000"/>
+            <stroke android:width="1dp" android:color="#4D38BDF8"/>
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="24dp"/>
+            <corners android:radius="28dp"/>
             <solid android:color="#00000000"/>
-            <stroke android:width="1.2dp" android:color="#992DD4BF"/>
+            <stroke android:width="1.4dp" android:color="#B338BDF8"/>
         </shape>
     </item>
 </layer-list>

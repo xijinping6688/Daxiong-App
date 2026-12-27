@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.anthony.daxiong"
-    android:versionCode="19"
-    android:versionName="0.01">
+    package="com.anthony.daxiong.v002"
+    android:versionCode="21"
+    android:versionName="0.02">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- 旧桌面（部分国产 ROM）添加桌面快捷方式的兜底广播 -->
     <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
 
@@ -37,7 +39,7 @@
         android:supportsRtl="true">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.anthony.daxiong.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
@@ -59,8 +61,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="com.anthony.daxiong.QrScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <service
-            android:name=".DaxiongVpnService"
+            android:name="com.anthony.daxiong.DaxiongVpnService"
             android:exported="false"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">
@@ -73,7 +81,7 @@
         </service>
 
         <service
-            android:name=".DaxiongTileService"
+            android:name="com.anthony.daxiong.DaxiongTileService"
             android:exported="true"
             android:label="大雄"
             android:icon="@drawable/ic_tile_paw"
@@ -81,74 +89,74 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
-            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
         </service>
 
 
-        <receiver android:name=".WidgetToggle" android:exported="true" android:label="大雄开关">
+        <receiver android:name="com.anthony.daxiong.WidgetToggle" android:exported="true" android:label="大雄开关">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.anthony.daxiong.WIDGET_TOGGLE" />
-                <action android:name="com.anthony.daxiong.WIDGET_MODE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_TOGGLE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_MODE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_toggle_info" />
         </receiver>
 
-        <receiver android:name=".WidgetStatus" android:exported="true" android:label="大雄状态">
+        <receiver android:name="com.anthony.daxiong.WidgetStatus" android:exported="true" android:label="大雄状态">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.anthony.daxiong.WIDGET_TOGGLE" />
-                <action android:name="com.anthony.daxiong.WIDGET_MODE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_TOGGLE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_MODE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_status_info" />
         </receiver>
 
-        <receiver android:name=".WidgetSpeed" android:exported="true" android:label="大雄速度">
+        <receiver android:name="com.anthony.daxiong.WidgetSpeed" android:exported="true" android:label="大雄速度">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.anthony.daxiong.WIDGET_TOGGLE" />
-                <action android:name="com.anthony.daxiong.WIDGET_MODE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_TOGGLE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_MODE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_speed_info" />
         </receiver>
 
-        <receiver android:name=".WidgetTraffic" android:exported="true" android:label="大雄流量">
+        <receiver android:name="com.anthony.daxiong.WidgetTraffic" android:exported="true" android:label="大雄流量">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.anthony.daxiong.WIDGET_TOGGLE" />
-                <action android:name="com.anthony.daxiong.WIDGET_MODE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_TOGGLE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_MODE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_traffic_info" />
         </receiver>
 
-        <receiver android:name=".WidgetMode" android:exported="true" android:label="大雄模式">
+        <receiver android:name="com.anthony.daxiong.WidgetMode" android:exported="true" android:label="大雄模式">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.anthony.daxiong.WIDGET_TOGGLE" />
-                <action android:name="com.anthony.daxiong.WIDGET_MODE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_TOGGLE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_MODE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mode_info" />
         </receiver>
 
-        <receiver android:name=".WidgetPanel" android:exported="true" android:label="大雄面板">
+        <receiver android:name="com.anthony.daxiong.WidgetPanel" android:exported="true" android:label="大雄面板">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.anthony.daxiong.WIDGET_TOGGLE" />
-                <action android:name="com.anthony.daxiong.WIDGET_MODE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_TOGGLE" />
+                <action android:name="com.anthony.daxiong.v002.WIDGET_MODE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_panel_info" />
         </receiver>
 
-        <receiver android:name=".ShortcutReceiver" android:exported="false">
+        <receiver android:name="com.anthony.daxiong.ShortcutReceiver" android:exported="false">
             <intent-filter>
-                <action android:name="com.anthony.daxiong.SHORTCUT_PINNED" />
+                <action android:name="com.anthony.daxiong.v002.SHORTCUT_PINNED" />
             </intent-filter>
         </receiver>
 
-        <receiver android:name=".UpdateReceiver" android:exported="false">
+        <receiver android:name="com.anthony.daxiong.UpdateReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="com.anthony.daxiong.AUTO_UPDATE" />
+                <action android:name="com.anthony.daxiong.v002.AUTO_UPDATE" />
             </intent-filter>
         </receiver>
     </application>

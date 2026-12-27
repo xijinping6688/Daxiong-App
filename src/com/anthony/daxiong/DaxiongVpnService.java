@@ -1,4 +1,5 @@
 package com.anthony.daxiong;
+import com.anthony.daxiong.v002.R;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -32,8 +33,8 @@ import io.github.oviron.libmihomo.TunInterface;
  * 不调用核心 suspended——那会让 tunnel 丢弃全部流量（旧版无流量嫌疑之一）。
  */
 public class DaxiongVpnService extends VpnService {
-    public static final String ACTION_START = "com.anthony.daxiong.START";
-    public static final String ACTION_STOP = "com.anthony.daxiong.STOP";
+    public static final String ACTION_START = "com.anthony.daxiong.v002.START";
+    public static final String ACTION_STOP = "com.anthony.daxiong.v002.STOP";
     private static final String CHANNEL = "daxiong_vpn";
     private static final int NOTIF_ID = 1;
     private static final int MTU = 9000;
@@ -70,6 +71,7 @@ public class DaxiongVpnService extends VpnService {
             return START_NOT_STICKY;
         }
         if (Core.isRunning(this) || !starting.compareAndSet(false, true)) {
+            Core.refreshTile(this);
             return START_NOT_STICKY;
         }
         Core.setStarting(this, true);
@@ -214,6 +216,7 @@ public class DaxiongVpnService extends VpnService {
                 updateNotification();
                 // 小组件低频刷新：约 3 秒刷速度、约 6 秒带连接数；断开循环即停，不轮询
                 cycle++;
+                if (cycle % 4 == 0) Core.refreshTile(this);
                 if (cycle % 2 == 0) {
                     int conn = -1;
                     if (cycle % 4 == 0) {

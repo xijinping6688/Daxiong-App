@@ -7,8 +7,8 @@
         android:shortcutShortLabel="@string/shortcut_toggle_short"
         android:shortcutLongLabel="@string/shortcut_toggle_long">
         <intent
-            android:action="com.anthony.daxiong.SHORTCUT_TOGGLE"
-            android:targetPackage="com.anthony.daxiong"
+            android:action="com.anthony.daxiong.v002.SHORTCUT_TOGGLE"
+            android:targetPackage="com.anthony.daxiong.v002"
             android:targetClass="com.anthony.daxiong.MainActivity">
             <categories android:name="android.intent.category.DEFAULT" />
             <extra android:name="shortcut" android:value="toggle" />
@@ -21,8 +21,8 @@
         android:shortcutShortLabel="@string/shortcut_panel_short"
         android:shortcutLongLabel="@string/shortcut_panel_long">
         <intent
-            android:action="com.anthony.daxiong.SHORTCUT_PANEL"
-            android:targetPackage="com.anthony.daxiong"
+            android:action="com.anthony.daxiong.v002.SHORTCUT_PANEL"
+            android:targetPackage="com.anthony.daxiong.v002"
             android:targetClass="com.anthony.daxiong.MainActivity">
             <categories android:name="android.intent.category.DEFAULT" />
             <extra android:name="shortcut" android:value="panel" />

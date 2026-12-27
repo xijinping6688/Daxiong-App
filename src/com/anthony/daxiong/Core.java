@@ -64,10 +64,10 @@ public final class Core {
 
     public static final String TAG = "Daxiong";
     public static final String PREFS = "daxiong";
-    public static final String ACTION_STATE = "com.anthony.daxiong.STATE";
-    public static final String ACTION_AUTO_UPDATE = "com.anthony.daxiong.AUTO_UPDATE";
+    public static final String ACTION_STATE = "com.anthony.daxiong.v002.STATE";
+    public static final String ACTION_AUTO_UPDATE = "com.anthony.daxiong.v002.AUTO_UPDATE";
     public static final int MIXED_PORT = 7890;
-    public static final String APP_VERSION = "0.01";
+    public static final String APP_VERSION = "0.02";
     public static final String CORE_VERSION = "mihomo v1.19.36";
 
     // ---------- 日志（内存环形 500 行，不写盘） ----------
@@ -104,31 +104,59 @@ public final class Core {
     private static void commit(SharedPreferences.Editor e) { e.commit(); }
 
     // ---------- 运行状态 ----------
-    public static boolean isRunning(Context c) { return prefs(c).getBoolean("running", false); }
-    public static boolean isStarting(Context c) { return prefs(c).getBoolean("starting", false); }
+    // 内存态为真值：VPN 前台服务活着进程就在，进程死了 VPN 也死了；
+    // 只靠 prefs 会在进程被杀后留下假的 running=true，磁贴假亮。
+    private static volatile Boolean memRunning = null;
+    private static volatile Boolean memStarting = null;
+    public static boolean isRunning(Context c) {
+        Boolean m = memRunning;
+        return m != null ? m : prefs(c).getBoolean("running", false);
+    }
+    public static boolean isStarting(Context c) {
+        Boolean m = memStarting;
+        return m != null ? m : prefs(c).getBoolean("starting", false);
+    }
 
     public static void setStarting(Context c, boolean starting) {
-        prefs(c).edit().putBoolean("starting", starting).apply();
+        memStarting = starting;
+        // commit 同步落盘：磁贴服务随即被系统拉起读状态，不能读到 apply 未刷的旧值
+        prefs(c).edit().putBoolean("starting", starting).commit();
         broadcastState(c);
     }
 
     public static void setRunning(Context c, boolean running) {
+        memRunning = running;
+        memStarting = false;
         SharedPreferences.Editor e = prefs(c).edit()
                 .putBoolean("running", running)
                 .putBoolean("starting", false);
         if (running) e.putLong("startedAt", System.currentTimeMillis());
-        e.apply();
+        e.commit();
         if (!running) resetTrafficBaseline();
         broadcastState(c);
+    }
+
+    /** 主动让系统刷新快捷磁贴（下拉打开、回到 App、状态变化时都可调）。 */
+    public static void refreshTile(Context c) {
+        try {
+            android.service.quicksettings.TileService.requestListeningState(c,
+                    new android.content.ComponentName(c.getPackageName(),
+                            DaxiongTileService.class.getName()));
+        } catch (Exception ignored) {}
     }
 
     private static void broadcastState(Context c) {
         Intent i = new Intent(ACTION_STATE).setPackage(c.getPackageName());
         c.sendBroadcast(i);
         DaxiongWidgets.updateAll(c);
+        refreshTile(c);
+        // 部分 ROM（vivo 等）QS 面板会缓存磁贴状态，单次请求可能被吞：
+        // 延迟再请求两次，确保磁贴最终与真实开关一致。
         try {
-            android.service.quicksettings.TileService.requestListeningState(c,
-                    new android.content.ComponentName(c, DaxiongTileService.class));
+            android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            final Context app = c.getApplicationContext();
+            h.postDelayed(() -> refreshTile(app), 350);
+            h.postDelayed(() -> refreshTile(app), 1200);
         } catch (Exception ignored) {}
     }
 
@@ -1826,7 +1854,7 @@ public final class Core {
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
             conn.setUseCaches(false);
-            conn.setRequestProperty("User-Agent", "Daxiong/0.01");
+            conn.setRequestProperty("User-Agent", "Daxiong/0.02");
             conn.setRequestProperty("Accept", "text/plain, application/json");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";

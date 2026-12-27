@@ -1,4 +1,5 @@
 package com.anthony.daxiong;
+import com.anthony.daxiong.v002.R;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -19,8 +20,8 @@ import org.json.JSONObject;
  * 速度循环顺带低频刷速度/连接数；断开不轮询（updatePeriodMillis=0）。
  */
 public final class DaxiongWidgets {
-    public static final String ACTION_TOGGLE = "com.anthony.daxiong.WIDGET_TOGGLE";
-    public static final String ACTION_MODE = "com.anthony.daxiong.WIDGET_MODE";
+    public static final String ACTION_TOGGLE = "com.anthony.daxiong.v002.WIDGET_TOGGLE";
+    public static final String ACTION_MODE = "com.anthony.daxiong.v002.WIDGET_MODE";
 
     private DaxiongWidgets() {}
 
@@ -143,7 +144,7 @@ public final class DaxiongWidgets {
         // 电源钮（有此控件的款式才生效，RemoteViews 对不存在的 id 静默忽略）
         rv.setInt(R.id.w_power_btn, "setBackgroundResource",
                 running || starting ? R.drawable.widget_power_on : R.drawable.widget_power_off);
-        rv.setTextColor(R.id.w_power, running || starting ? 0xFF04241E : 0xFFFFFFFF);
+        rv.setTextColor(R.id.w_power, running || starting ? 0xFF06283D : 0xFFFFFFFF);
         rv.setOnClickPendingIntent(R.id.w_power_btn, togglePi(c, cls));
         rv.setOnClickPendingIntent(R.id.w_root,
                 cls == WidgetToggle.class ? togglePi(c, cls)
@@ -199,7 +200,7 @@ public final class DaxiongWidgets {
                 boolean sel = modes[i].equals(mode);
                 rv.setInt(btns[i], "setBackgroundResource",
                         sel ? R.drawable.widget_power_on : R.drawable.widget_chip);
-                rv.setTextColor(btns[i], sel ? 0xFF04241E : 0xFFFFFFFF);
+                rv.setTextColor(btns[i], sel ? 0xFF06283D : 0xFFFFFFFF);
                 rv.setOnClickPendingIntent(btns[i], modePi(c, modes[i]));
             }
             rv.setTextViewText(R.id.w_status, status + " · " + modeLabel(mode));

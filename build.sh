@@ -7,11 +7,12 @@ cd "$(dirname "$0")"
 export JAVA_HOME="$PWD/.toolchain/jdk"
 export PATH="$JAVA_HOME/bin:$PATH"
 SDK="$PWD/.toolchain/android-sdk"
-BT="$SDK/build-tools/35.0.0"
-ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+BT="$SDK/build-tools/34.0.0"
+ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 AAR="libs/libmihomo-android-v0.3.23.aar"
 KOTLIN="libs/kotlin-stdlib-2.0.21.jar"
 XZJAR="libs/xz-1.10.jar"
+ZXING="libs/zxing-core-3.5.3.jar"
 OUT="build"
 rm -rf "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/apk"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/apk/lib/arm64-v8a" "$OUT/aar"
@@ -24,17 +25,17 @@ cp "$OUT/aar/jni/arm64-v8a/libclash.so" "$OUT/aar/jni/arm64-v8a/libmihomo-jni.so
 "$BT/aapt2" compile --dir res -o "$OUT/gen/res.zip"
 "$BT/aapt2" link -o "$OUT/gen/base.apk" -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml --java "$OUT/gen" "$OUT/gen/res.zip" \
-  --min-sdk-version 26 --target-sdk-version 35 --version-code 18 --version-name 0.01
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 21 --version-name 0.02
 
 # 3. Java 编译（纯 Java，无 androidx）
 find src "$OUT/gen" -name "*.java" > "$OUT/sources.txt"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 \
-  -classpath "$ANDROID_JAR:$OUT/aar/classes.jar:$KOTLIN:$XZJAR" \
+  -classpath "$ANDROID_JAR:$OUT/aar/classes.jar:$KOTLIN:$XZJAR:$ZXING" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 
 # 4. dex（含核心 facade 与 kotlin-stdlib）
 "$BT/d8" --release --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" \
-  $(find "$OUT/classes" -name "*.class") "$OUT/aar/classes.jar" "$KOTLIN" "$XZJAR"
+  $(find "$OUT/classes" -name "*.class") "$OUT/aar/classes.jar" "$KOTLIN" "$XZJAR" "$ZXING"
 
 # 5. 组装 APK：base.apk + classes.dex + lib/arm64-v8a/*.so
 cp "$OUT/gen/base.apk" "$OUT/apk/unsigned.apk"
@@ -58,7 +59,7 @@ fi
 mkdir -p dist
 "$BT/apksigner" sign --ks daxiong-release.keystore \
   --ks-pass "pass:$KEYSTORE_PASS" --key-pass "pass:$KEYSTORE_PASS" \
-  --out dist/Daxiong-v0.01-arm64.apk "$OUT/apk/aligned.apk"
-echo "BUILD OK: dist/Daxiong-v0.01-arm64.apk"
-ls -lh dist/Daxiong-v0.01-arm64.apk
-sha256sum dist/Daxiong-v0.01-arm64.apk
+  --out dist/Daxiong-v0.02-arm64.apk "$OUT/apk/aligned.apk"
+echo "BUILD OK: dist/Daxiong-v0.02-arm64.apk"
+ls -lh dist/Daxiong-v0.02-arm64.apk
+sha256sum dist/Daxiong-v0.02-arm64.apk

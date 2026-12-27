@@ -1,4 +1,5 @@
 package com.anthony.daxiong;
+import com.anthony.daxiong.v002.R;
 
 import android.app.PendingIntent;
 import android.content.Intent;
@@ -54,11 +55,14 @@ public class DaxiongTileService extends TileService {
             } else if (running) {
                 String node = Core.prefs(this).getString("node", "");
                 tile.setSubtitle(node == null || node.isEmpty()
-                        ? modeLabel() + " · 已连接"
-                        : modeLabel() + " · " + node);
+                        ? "已开启 · " + modeLabel()
+                        : "已开启 · " + node);
             } else {
-                tile.setSubtitle("未连接");
+                tile.setSubtitle("已关闭");
             }
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            tile.setStateDescription((running || starting) ? "已开启" : "已关闭");
         }
         tile.updateTile();
     }
@@ -67,13 +71,14 @@ public class DaxiongTileService extends TileService {
     public void onClick() {
         super.onClick();
         if (Core.isRunning(this) || Core.isStarting(this)) {
+            Core.setRunning(this, false);
             Intent stop = new Intent(this, DaxiongVpnService.class)
                     .setAction(DaxiongVpnService.ACTION_STOP);
             startService(stop);
             Tile tile = getQsTile();
             if (tile != null) {
                 tile.setState(Tile.STATE_INACTIVE);
-                if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle("未连接");
+                if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle("已关闭");
                 tile.updateTile();
             }
             return;
@@ -91,6 +96,7 @@ public class DaxiongTileService extends TileService {
             }
             return;
         }
+        Core.setStarting(this, true);
         Intent start = new Intent(this, DaxiongVpnService.class)
                 .setAction(DaxiongVpnService.ACTION_START);
         startForegroundService(start);

@@ -9,3 +9,5 @@ geo/
 ref-*/
 *.muse-github-snapshot-sync.json
 *.muse-github-snapshot-sync.json.tmp-*
+.keystore-pass
+*.keystore.*

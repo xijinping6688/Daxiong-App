@@ -7,7 +7,7 @@ import android.widget.Toast;
 
 /** 桌面快捷方式钉住成功回调：只提示，不拉起 App。 */
 public class ShortcutReceiver extends BroadcastReceiver {
-    public static final String ACTION_PINNED = "com.anthony.daxiong.SHORTCUT_PINNED";
+    public static final String ACTION_PINNED = "com.anthony.daxiong.v002.SHORTCUT_PINNED";
 
     @Override
     public void onReceive(Context context, Intent intent) {
