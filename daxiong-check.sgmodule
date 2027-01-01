@@ -1,0 +1,7 @@
+#!name=大雄每日节点与AI检测通知
+#!desc=每天早上9点通知出口IP、地区，以及ChatGPT/Gemini/Claude/Netflix通不通。免Root免证书。
+#!category=大雄精选
+#!author=奶龙1
+
+[Script]
+大雄每日检测 = type=cron,cronexp="0 9 * * *",timeout=60,script-path=https://raw.githubusercontent.com/xijinping6688/Daxiong-App/main/daxiong-check.js
